@@ -11,8 +11,9 @@ from aiogram.types import (
 )
 from aiogram.exceptions import TelegramBadRequest
 
-TOKEN = os.getenv("BOT_TOKEN", 
-"9067442875:AAHltsbff57kYevM2Qn9QZ50qg9GUw3b9TM")
+TOKEN = os.getenv("BOT_TOKEN")
+if not TOKEN:
+    raise SystemExit("Не задан BOT_TOKEN. Добавьте переменную окружения.")
 NOTES_FILE = "notes.txt"
 
 bot = Bot(token=TOKEN)
