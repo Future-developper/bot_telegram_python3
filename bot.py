@@ -1,5 +1,6 @@
 import asyncio
 import os
+import aiohttp
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandObject
@@ -15,6 +16,9 @@ TOKEN = os.getenv("BOT_TOKEN")
 if not TOKEN:
     raise SystemExit("Не задан BOT_TOKEN. Добавьте переменную окружения.")
 NOTES_FILE = "notes.txt"
+AI_API_KEY = os.getenv("AI_API_KEY")
+AI_URL = "https://api.deepseek.com"  # или DeepSeek endpoint
+
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -98,6 +102,30 @@ async def del_note(message: Message, command: CommandObject):
 	removed = notes.pop(number - 1)
 	write_notes(notes)
 	await message.answer(f"Удалил {removed}\nОсталось: {len(notes)}")
+
+@dp.message(Command("ai"))
+async def ai_answer(message: Message, command: CommandObject):
+    question = (command.args or "").strip()
+    if not question:
+        await message.answer("Напиши вопрос, например: /ai что такое Python?")
+        return
+
+    await message.answer("Думаю...")  # чтобы пользователь не думал, что бот завис
+
+    headers = {
+        "Authorization": f"Bearer {AI_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": "openai/gpt-4o-mini",  # или deepseek-chat
+        "messages": [{"role": "user", "content": question}],
+    }
+
+    async with aiohttp.ClientSession() as session:
+        async with session.post(AI_URL, json=payload, headers=headers) as resp:
+            data = await resp.json()
+            answer = data["choices"][0]["message"]["content"]
+            await message.answer(answer)
 	
 # ---------- Обработка кнопок (НОВОЕ) ----------
 
