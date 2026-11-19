@@ -17,8 +17,7 @@ if not TOKEN:
     raise SystemExit("Не задан BOT_TOKEN. Добавьте переменную окружения.")
 NOTES_FILE = "notes.txt"
 AI_API_KEY = os.getenv("AI_API_KEY")
-AI_URL = "https://api.deepseek.com"  # или DeepSeek endpoint
-
+AI_URL = "https://api.deepseek.com/chat/completions"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -117,7 +116,7 @@ async def ai_answer(message: Message, command: CommandObject):
         "Content-Type": "application/json",
     }
     payload = {
-        "model": "openai/gpt-4o-mini",  # или deepseek-chat
+	"model": "deepseek-flash",
         "messages": [{"role": "user", "content": question}],
     }
 
