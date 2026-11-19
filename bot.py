@@ -116,7 +116,7 @@ async def ai_answer(message: Message, command: CommandObject):
         "Content-Type": "application/json",
     }
     payload = {
-	"deepseek-v4.1-flash:free",
+	"model":"deepseek-v4.1-flash:free",
         "messages": [{"role": "user", "content": question}],
     }
 
