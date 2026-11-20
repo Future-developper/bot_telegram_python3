@@ -1,4 +1,3 @@
-import asyncio
 import os
 import aiohttp
 
@@ -17,7 +16,7 @@ if not TOKEN:
     raise SystemExit("Не задан BOT_TOKEN. Добавьте переменную окружения.")
 NOTES_FILE = "notes.txt"
 AI_API_KEY = os.getenv("AI_API_KEY")
-AI_URL = "https://tokenharbor.ai/v1"
+AI_URL = "https://tokenharbor.ai/v1/chats/completions"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
