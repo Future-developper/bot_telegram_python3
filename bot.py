@@ -102,6 +102,7 @@ async def del_note(message: Message, command: CommandObject):
 	write_notes(notes)
 	await message.answer(f"Удалил {removed}\nОсталось: {len(notes)}")
 
+
 @dp.message(Command("ai"))
 async def ai_answer(message: Message, command: CommandObject):
     question = (command.args or "").strip()
@@ -109,22 +110,34 @@ async def ai_answer(message: Message, command: CommandObject):
         await message.answer("Напиши вопрос, например: /ai что такое Python?")
         return
 
-    await message.answer("Думаю...")  # чтобы пользователь не думал, что бот завис
+    await message.answer("Думаю...")
 
     headers = {
         "Authorization": f"Bearer {AI_API_KEY}",
         "Content-Type": "application/json",
     }
     payload = {
-	"model":"deepseek-v4.1-flash:free",
+        "model": "deepseek-v4.1-flash:free",
         "messages": [{"role": "user", "content": question}],
     }
 
-    async with aiohttp.ClientSession() as session:
-        async with session.post(AI_URL, json=payload, headers=headers) as resp:
-            data = await resp.json()
-            answer = data["choices"][0]["message"]["content"]
-            await message.answer(answer)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                AI_URL, json=payload, headers=headers,
+                timeout=aiohttp.ClientTimeout(total=60)
+            ) as resp:
+                if resp.status != 200:
+                    err = await resp.text()
+                    await message.answer(f"API错误 {resp.status}: {err[:400]}")
+                    return
+                data = await resp.json()
+                answer = data["choices"][0]["message"]["content"]
+                await message.answer(answer)
+    except asyncio.TimeoutError:
+        await message.answer("请求超时：可能是网络问题或免费模型繁忙，请稍后再试。")
+    except Exception as e:
+        await message.answer(f"请求异常：{type(e).__name__}: {str(e)[:300]}")
 	
 # ---------- Обработка кнопок (НОВОЕ) ----------
 
