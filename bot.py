@@ -1,6 +1,7 @@
 import os
 import aiohttp
 import aiogram
+import asyncio
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandObject
