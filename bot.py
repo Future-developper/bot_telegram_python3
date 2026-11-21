@@ -2,6 +2,7 @@ import os
 import aiohttp
 import aiogram
 import asyncio
+import sqlite3
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandObject
@@ -20,6 +21,7 @@ NOTES_FILE = "notes.txt"
 AI_API_KEY = os.getenv("AI_API_KEY")
 print("AI_API_KEY exists:", bool(AI_API_KEY))
 print("AI_API_KEY prefix:", (AI_API_KEY or "")[:10])
+DB_FILE = "bot.db"
 AI_URL = "https://tokenharbor.ai/v1/chat/completions"
 
 bot = Bot(token=TOKEN)
@@ -45,6 +47,44 @@ def format_notes(notes):
 	if not notes:
 		return "Пока пусто. Напиши что-нибудь."
 	return "\n".join(f"{i}. {note}" for i, note in enumerate(notes, start=1))
+
+def init_db():
+    """Создаёт таблицу, если её ещё нет."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+def save_message(user_id: int, role: str, content: str):
+    """Записывает одно сообщение в историю."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute(
+            "INSERT INTO history (user_id, role, content) VALUES (?, ?, ?)",
+            (user_id, role, content)
+        )
+
+def get_history(user_id: int, limit: int = 10):
+    """Возвращает последние N сообщений в формате, который ждёт AI."""
+    with sqlite3.connect(DB_FILE) as conn:
+        cur = conn.execute(
+            "SELECT role, content FROM history WHERE user_id = ? "
+            "ORDER BY id DESC LIMIT ?",
+            (user_id, limit)
+        )
+        rows = cur.fetchall()
+    # rows пришли в обратном порядке (DESC) — разворачиваем
+    return [{"role": role, "content": content} for role, content in reversed(rows)]
+
+def clear_history(user_id: int):
+    """Удаляет всю историю конкретного пользователя."""
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute("DELETE FROM history WHERE user_id = ?", (user_id,))
 
 # --------------Клавиатуры-----------------
 
@@ -105,7 +145,6 @@ async def del_note(message: Message, command: CommandObject):
 	write_notes(notes)
 	await message.answer(f"Удалил {removed}\nОсталось: {len(notes)}")
 
-
 @dp.message(Command("ai"))
 async def ai_answer(message: Message, command: CommandObject):
     question = (command.args or "").strip()
@@ -113,7 +152,12 @@ async def ai_answer(message: Message, command: CommandObject):
         await message.answer("Напиши вопрос, например: /ai что такое Python?")
         return
 
+    user_id = message.from_user.id
     await message.answer("Думаю...")
+
+    # Берём историю и добавляем текущий вопрос
+    messages = get_history(user_id, limit=10)
+    messages.append({"role": "user", "content": question})
 
     headers = {
         "Authorization": f"Bearer {AI_API_KEY}",
@@ -121,7 +165,7 @@ async def ai_answer(message: Message, command: CommandObject):
     }
     payload = {
         "model": "deepseek-v4.1-flash:free",
-        "messages": [{"role": "user", "content": question}],
+        "messages": messages,
     }
 
     try:
@@ -132,15 +176,22 @@ async def ai_answer(message: Message, command: CommandObject):
             ) as resp:
                 if resp.status != 200:
                     err = await resp.text()
-                    await message.answer(f"API错误 {resp.status}: {err[:400]}")
+                    await message.answer(f"API ошибка {resp.status}: {err[:400]}")
                     return
                 data = await resp.json()
                 answer = data["choices"][0]["message"]["content"]
-                await message.answer(answer)
     except asyncio.TimeoutError:
-        await message.answer("请求超时：可能是网络问题或免费模型繁忙，请稍后再试。")
+        await message.answer("Тайм-аут. Попробуй ещё раз.")
+        return
     except Exception as e:
-        await message.answer(f"请求异常：{type(e).__name__}: {str(e)[:300]}")
+        await message.answer(f"Ошибка: {type(e).__name__}: {str(e)[:300]}")
+        return
+
+    # Сохраняем и вопрос, и ответ — только после успешного вызова
+    save_message(user_id, "user", question)
+    save_message(user_id, "assistant", answer)
+
+    await message.answer(answer)
 	
 # ---------- Обработка кнопок (НОВОЕ) ----------
 
@@ -170,6 +221,10 @@ async def cb_clear_yes(callback: CallbackQuery):
     await callback.message.edit_text("Список очищен. Напиши что-нибудь, чтобы добавить.")
     await callback.answer("Очищено")
 	
+@dp.message(Command("reset"))
+async def reset_history(message: Message):
+    clear_history(message.from_user.id)
+    await message.answer("Историю диалога очистил. Начинаем с чистого листа.")
 
 # хендлер на любой текст (срабатывает, если не совпало с командой выше)
 @dp.message()
@@ -183,6 +238,7 @@ async def save_note(message: Message):
         await message.answer("Записал. Посмотреть все - /list")
 
 async def main():
+	init_db()
 	print("Бот запущен. Идите в Telegram и напишите ему.")
 	await dp.start_polling(bot)
 
