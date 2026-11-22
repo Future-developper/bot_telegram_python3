@@ -1,6 +1,5 @@
 import os
 import aiohttp
-import aiogram
 import asyncio
 import sqlite3
 
