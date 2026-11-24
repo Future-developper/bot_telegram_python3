@@ -40,6 +40,27 @@ def write_notes(notes):
 	with open(NOTES_FILE, "w", encoding="utf-8") as f:
 		for note in notes:
 			f.write(note + "\n")
+
+def search_notes(query: str, limit: int = 5):
+    """Ищет заметки, где встречается хотя бы одно слово из запроса."""
+    notes = read_notes()
+    if not notes:
+        return []
+
+    # Приводим к нижнему регистру, убираем знаки препинания, режем на слова
+    words = [w.strip(".,!?;:()\"'").lower() for w in query.split()]
+    words = [w for w in words if len(w) > 2]  # отбрасываем «что», «как», «я»
+
+    if not words:
+        return []
+
+    found = []
+    for note in notes:
+        note_lower = note.lower()
+        if any(word in note_lower for word in words):
+            found.append(note)
+
+    return found[:limit]
 	
 def format_notes(notes):
 	"""Один и тот же текст списка - и для /list, и для кнопки "Обновить"."""
@@ -224,6 +245,62 @@ async def cb_clear_yes(callback: CallbackQuery):
 async def reset_history(message: Message):
     clear_history(message.from_user.id)
     await message.answer("Историю диалога очистил. Начинаем с чистого листа.")
+
+@dp.message(Command("ask"))
+async def ask_notes(message: Message, command: CommandObject):
+    query = (command.args or "").strip()
+    if not query:
+        await message.answer("Спроси что-нибудь про свои заметки, например:\n/ask что я писал про Python?")
+        return
+
+    found = search_notes(query)
+
+    if not found:
+        await message.answer("В заметках ничего не нашлось по этому запросу.")
+        return
+
+    # Собираем найденные заметки в один текст
+    context = "\n".join(f"- {note}" for note in found)
+
+    prompt = (
+        "Ниже — заметки пользователя. Ответь на вопрос, опираясь ТОЛЬКО на них. "
+        "Если в заметках нет ответа, так и скажи.\n\n"
+        f"Заметки:\n{context}\n\n"
+        f"Вопрос: {query}"
+    )
+
+    await message.answer("Ищу в заметках...")
+
+    headers = {
+        "Authorization": f"Bearer {AI_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": "deepseek-v4.1-flash:free",
+        "messages": [{"role": "user", "content": prompt}],
+    }
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                AI_URL, json=payload, headers=headers,
+                timeout=aiohttp.ClientTimeout(total=60)
+            ) as resp:
+                if resp.status != 200:
+                    err = await resp.text()
+                    await message.answer(f"API ошибка {resp.status}: {err[:400]}")
+                    return
+                data = await resp.json()
+                answer = data["choices"][0]["message"]["content"]
+    except asyncio.TimeoutError:
+        await message.answer("Тайм-аут. Попробуй ещё раз.")
+        return
+    except Exception as e:
+        await message.answer(f"Ошибка: {type(e).__name__}: {str(e)[:300]}")
+        return
+
+    # Показываем, на чём основан ответ — это важно для доверия
+    await message.answer(f"{answer}\n\n📎 Нашёл в заметках:\n{context}")
 
 # хендлер на любой текст (срабатывает, если не совпало с командой выше)
 @dp.message()
