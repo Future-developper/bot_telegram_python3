@@ -141,8 +141,17 @@ def init_db():
         """)
 
 def init_db():
+    """Создаёт таблицы, если их ещё нет."""
     with sqlite3.connect(DB_FILE) as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS history (...)""")  # уже есть
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS note_embeddings (
                 note_text TEXT PRIMARY KEY,
