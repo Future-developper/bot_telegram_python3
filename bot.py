@@ -64,9 +64,6 @@ def search_notes(query: str, limit: int = 5):
 
     return found[:limit]
 
-import json
-import numpy as np
-from openai import OpenAI
 
 # Клиент ZvenoAI (ключ — из переменной окружения!)
 embed_client = OpenAI(
@@ -388,10 +385,13 @@ async def save_note(message: Message):
         await message.answer("Записал. Посмотреть все - /list")
 
 async def main():
-	init_db()
-        index_notes()
-	print("Бот запущен. Идите в Telegram и напишите ему.")
-	await dp.start_polling(bot)
+    init_db()
+    count = index_notes()
+    print(f"Проиндексировано новых заметок: {count}")
+    with sqlite3.connect(DB_FILE) as conn:
+        total = conn.execute("SELECT COUNT(*) FROM note_embeddings").fetchone()[0]
+    print(f"Всего в note_embeddings: {total}")
+    await dp.start_polling(bot)
 
 if __name__ == "__main__":
 	asyncio.run(main())
