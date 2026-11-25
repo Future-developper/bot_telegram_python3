@@ -2,7 +2,9 @@ import os
 import aiohttp
 import asyncio
 import sqlite3
-
+import json
+import numpy as np
+from openai import OpenAI
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandObject
 from aiogram.types import (
@@ -61,7 +63,67 @@ def search_notes(query: str, limit: int = 5):
             found.append(note)
 
     return found[:limit]
-	
+
+import json
+import numpy as np
+from openai import OpenAI
+
+# Клиент ZvenoAI (ключ — из переменной окружения!)
+embed_client = OpenAI(
+    base_url="https://api.zveno.ai/v1",
+    api_key=os.getenv("EMBEDDING_API_KEY"),
+)
+
+EMBED_MODEL = "nvidia/nemotron-3.5-embed-1b:free"
+
+def get_embedding(text: str):
+    """Возвращает вектор для одного текста."""
+    resp = embed_client.embeddings.create(model=EMBED_MODEL, input=[text])
+    return resp.data[0].embedding
+
+def cos(a, b):
+    a, b = np.array(a), np.array(b)
+    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+def index_notes():
+    """Считает эмбеддинги для заметок, которых ещё нет в note_embeddings."""
+    notes = read_notes()
+    with sqlite3.connect(DB_FILE) as conn:
+        existing = {row[0] for row in conn.execute("SELECT note_text FROM note_embeddings")}
+
+    new_notes = [n for n in notes if n not in existing]
+    if not new_notes:
+        return 0
+
+    resp = embed_client.embeddings.create(model=EMBED_MODEL, input=new_notes)
+
+    with sqlite3.connect(DB_FILE) as conn:
+        for note, data in zip(new_notes, resp.data):
+            conn.execute(
+                "INSERT INTO note_embeddings (note_text, vector, model) VALUES (?, ?, ?)",
+                (note, json.dumps(data.embedding), EMBED_MODEL)
+            )
+    return len(new_notes)
+
+def semantic_search(query: str, top_n: int = 3, min_score: float = 0.1):
+    """Ищет заметки по смыслу. Возвращает список (заметка, близость)."""
+    with sqlite3.connect(DB_FILE) as conn:
+        rows = conn.execute(
+            "SELECT note_text, vector FROM note_embeddings WHERE model = ?",
+            (EMBED_MODEL,)
+        ).fetchall()
+
+    if not rows:
+        return []
+
+    q_vec = get_embedding(query)
+    scored = [
+        (note, cos(q_vec, json.loads(vec_str)))
+        for note, vec_str in rows
+    ]
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return [(note, score) for note, score in scored[:top_n] if score >= min_score]	
+
 def format_notes(notes):
 	"""Один и тот же текст списка - и для /list, и для кнопки "Обновить"."""
 	if not notes:
@@ -78,6 +140,17 @@ def init_db():
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+def init_db():
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS history (...)""")  # уже есть
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS note_embeddings (
+                note_text TEXT PRIMARY KEY,
+                vector TEXT NOT NULL,
+                model TEXT NOT NULL
             )
         """)
 
@@ -253,14 +326,15 @@ async def ask_notes(message: Message, command: CommandObject):
         await message.answer("Спроси что-нибудь про свои заметки, например:\n/ask что я писал про Python?")
         return
 
-    found = search_notes(query)
+    found = await asyncio.to_thread(semantic_search, query)
 
     if not found:
         await message.answer("В заметках ничего не нашлось по этому запросу.")
         return
 
+    context = "\n".join(f"- {note}" for note, score in found)
+    sources = "\n".join(f"- {note} (близость {score:.2f})" for note, score in found)
     # Собираем найденные заметки в один текст
-    context = "\n".join(f"- {note}" for note in found)
 
     prompt = (
         "Ниже — заметки пользователя. Ответь на вопрос, опираясь ТОЛЬКО на них. "
@@ -300,7 +374,7 @@ async def ask_notes(message: Message, command: CommandObject):
         return
 
     # Показываем, на чём основан ответ — это важно для доверия
-    await message.answer(f"{answer}\n\n📎 Нашёл в заметках:\n{context}")
+    await message.answer(f"{answer}\n\n📎 Нашёл в заметках:\n{sources}")
 
 # хендлер на любой текст (срабатывает, если не совпало с командой выше)
 @dp.message()
@@ -315,9 +389,11 @@ async def save_note(message: Message):
 
 async def main():
 	init_db()
+        index_notes()
 	print("Бот запущен. Идите в Telegram и напишите ему.")
 	await dp.start_polling(bot)
 
 if __name__ == "__main__":
 	asyncio.run(main())
+        
 
