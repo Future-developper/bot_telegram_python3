@@ -4,3 +4,4 @@ __pycache__/
 bot.db
 notes.txt
 .env
+test_ai.py
