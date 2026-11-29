@@ -60,7 +60,7 @@ def search_notes(query: str, limit: int = 5):
     for note in notes:
         note_lower = note.lower()        
         if any(word in note_lower for word in words):
-            found.append(note
+            found.append(note)
 
     return found[:limit]
 
