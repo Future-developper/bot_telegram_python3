@@ -58,9 +58,8 @@ def search_notes(query: str, limit: int = 5):
 
     found = []
     for note in notes:
-        note_lower = note.lower()
-        if any(word in note_lower for word in words):
-            found.append(note)
+        note_lower = note.lower()        if any(word in note_lower for word in words):
+            found.append(note
 
     return found[:limit]
 
@@ -120,6 +119,26 @@ def semantic_search(query: str, top_n: int = 3, min_score: float = 0.1):
     ]
     scored.sort(key=lambda x: x[1], reverse=True)
     return [(note, score) for note, score in scored[:top_n] if score >= min_score]	
+
+def hybrid_search(query: str, top_n: int = 3, min_score: float = 0.1):
+    """Объединяет поиск по словам и по смыслу, убирает дубликаты."""
+    # 1. Поиск по словам (уже есть)
+    by_words = search_notes(query, limit=top_n)
+
+    # 2. Поиск по смыслу (уже есть, возвращает [(note, score), ...])
+    by_semantic = semantic_search(query, top_n=top_n, min_score=min_score)
+    semantic_notes = [note for note, _ in by_semantic]
+
+    # 3. Объединяем, сохраняя порядок: сначала смысловые (они точнее),
+    #    потом словарные, без повторов
+    seen = set()
+    result = []
+    for note in semantic_notes + by_words:
+        if note not in seen:
+            seen.add(note)
+            result.append(note)
+
+    return result[:top_n * 2]  # максимум 6 заметок
 
 def format_notes(notes):
 	"""Один и тот же текст списка - и для /list, и для кнопки "Обновить"."""
@@ -332,14 +351,16 @@ async def ask_notes(message: Message, command: CommandObject):
         await message.answer("Спроси что-нибудь про свои заметки, например:\n/ask что я писал про Python?")
         return
 
-    found = await asyncio.to_thread(semantic_search, query)
+    found_notes = await asyncio.to_thread(hybrid_search, query)
 
-    if not found:
+    if not found_notes:
         await message.answer("В заметках ничего не нашлось по этому запросу.")
         return
 
-    context = "\n".join(f"- {note}" for note, score in found)
-    sources = "\n".join(f"- {note} (близость {score:.2f})" for note, score in found)
+    context = "\n".join(f"- {note}" for note in found_notes)
+
+
+#    sources = "\n".join(f"- {note} (близость {score:.2f})" for note, score in found)
     # Собираем найденные заметки в один текст
 
     prompt = (
@@ -380,7 +401,7 @@ async def ask_notes(message: Message, command: CommandObject):
         return
 
     # Показываем, на чём основан ответ — это важно для доверия
-    await message.answer(f"{answer}\n\n📎 Нашёл в заметках:\n{sources}")
+    await message.answer(f"{answer}\n\n📎 Нашёл в заметках:\n{context}")
 
 # хендлер на любой текст (срабатывает, если не совпало с командой выше)
 @dp.message()
